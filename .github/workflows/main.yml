@@ -1,0 +1,70 @@
+name: Build & Deploy
+
+on:
+  push: { branches: [ main ] }
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm i -g @bubblewrap/cli
+      - name: Generate manifest with repo URL
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          REPO="${{ github.event.repository.name }}"
+          cat > twa-manifest.json <<JSON
+          {
+            "packageId": "com.$OWNER.visitorpro",
+            "host": "$OWNER.github.io",
+            "name": "Auto Visitor Pro",
+            "launcherName": "VisitorPro",
+            "display": "standalone",
+            "themeColor": "#0f172a",
+            "backgroundColor": "#0f172a",
+            "startUrl": "/$REPO/",
+            "iconUrl": "https://$OWNER.github.io/$REPO/icon-512.png",
+            "webManifestUrl": "https://$OWNER.github.io/$REPO/manifest.json",
+            "orientation": "portrait",
+            "minSdkVersion": 19,
+            "appVersionName": "2.0.0",
+            "appVersionCode": 2
+          }
+          JSON
+          sed -i "s/scope\": \".\/\"/scope\": \"\/$REPO\/\"/" public/manifest.json || true
+      - name: Build APK
+        run: |
+          mkdir -p android && cd android
+          bubblewrap init --manifest ../twa-manifest.json --directory . || true
+          bubblewrap build --skipPwaValidation || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisitorPro-APK
+          path: |
+            android/*.apk
+            android/app-release*.apk
+          if-no-files-found: warn
+
+  deploy-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare site
+        run: |
+          REPO="${{ github.event.repository.name }}"
+          sed -i "s#start_url\": \"./index.html\"#start_url\": \"/$REPO/index.html\"#" public/manifest.json || true
+          sed -i "s#\"scope\": \"./\"#\"scope\": \"/$REPO/\"#" public/manifest.json || true
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: ./public }
+      - uses: actions/deploy-pages@v4
